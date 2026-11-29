@@ -67,6 +67,8 @@ const IMAGE_HOSTS = new Set(['cdn.bsky.app']);
 const VIDEO_HOSTS = new Set(['video.bsky.app']);
 const MAX_NODES = 1000;
 const MAX_DEPTH = 100;
+const HLS_VERSION = '1.7.4';
+let hlsLoadPromise;
 
 // Treat all response fields and query parameters as untrusted.
 function validHandle(value) {
@@ -213,6 +215,31 @@ function renderImage(image) {
     if (image.alt) box.append(element('div', 'image-alt', image.alt));
     return box;
 }
+// Load only the pinned, locally provisioned library and only on demand.
+function loadHls() {
+    if (hlsLoadPromise) return hlsLoadPromise;
+    hlsLoadPromise = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = './js/vendor/hls.min.js?v=' + HLS_VERSION;
+        const timeout = setTimeout(() => {
+            script.remove();
+            reject(new Error('HLS library timeout'));
+        }, 10000);
+        script.onload = () => {
+            clearTimeout(timeout);
+            if (typeof Hls !== 'undefined' && Hls.version === HLS_VERSION) resolve(Hls);
+            else reject(new Error('HLS version mismatch'));
+        };
+        script.onerror = () => {
+            clearTimeout(timeout);
+            script.remove();
+            reject(new Error('HLS library unavailable'));
+        };
+        document.head.append(script);
+    }).catch(error => { hlsLoadPromise = undefined; throw error; });
+    return hlsLoadPromise;
+}
+
 function renderVideo(media) {
     const url = safeHttps(media.playlist, VIDEO_HOSTS);
     if (!url) return null;
@@ -227,34 +254,85 @@ function renderVideo(media) {
     status.setAttribute('role', 'status');
     box.append(button, player, status);
     if (media.alt) box.append(element('div', 'video-alt', media.alt));
-    // No video requests until the visitor explicitly loads the video.
-    button.addEventListener('click', () => {
+
+    let hls = null;
+    let active = false;
+    let mode = '';
+    function resetPlayer() {
+        const previous = hls;
+        hls = null;
+        if (previous) previous.destroy();
+        player.pause();
+        player.removeAttribute('src');
+        player.preload = 'none';
+        player.load();
+    }
+    function fail(reason, detail) {
+        if (!active) return;
+        active = false;
+        mode = '';
+        console.warn('Video playback failed:', reason, detail);
+        resetPlayer();
+        status.textContent = 'Video unavailable. Please retry or check Bluesky.';
+        button.textContent = 'Retry video';
+        button.disabled = false;
+    }
+    player.addEventListener('error', () => {
+        if (active && player.error) fail('media error', player.error.code);
+    });
+    player.addEventListener('loadedmetadata', () => {
+        if (active) status.textContent = '';
+    });
+
+    // Prefer hls.js: a native "maybe" result does not guarantee playback.
+    // No library or video requests until the visitor explicitly loads the video.
+    button.addEventListener('click', async () => {
+        if (active) return;
+        active = true;
         button.disabled = true;
-        let hls;
+        status.textContent = 'Loading video…';
+        player.preload = 'auto';
         try {
-            if (player.canPlayType('application/vnd.apple.mpegurl')) {
-                player.src = url;
-            } else if (typeof Hls !== 'undefined' && Hls.isSupported()) {
-                hls = new Hls({ enableWorker: false });
-                hls.on(Hls.Events.ERROR, (_, data) => {
+            let HlsLibrary;
+            try {
+                HlsLibrary = await loadHls();
+            } catch {
+                console.warn('HLS library unavailable or version check failed.');
+            }
+            if (!active) return;
+            if (HlsLibrary && HlsLibrary.isSupported()) {
+                mode = 'hls.js';
+                // Keep per-request URL validation; do not fall back after a fatal HLS error.
+                const instance = new HlsLibrary({ enableWorker: false, xhrSetup(xhr, requestUrl) {
+                    if (!safeHttps(requestUrl, VIDEO_HOSTS)) throw new Error('Disallowed HLS URL');
+                } });
+                hls = instance;
+                instance.on(HlsLibrary.Events.ERROR, (_, data) => {
+                    if (!active || hls !== instance) return;
                     if (data.fatal) {
-                        hls.destroy();
-                        status.textContent = 'Video unavailable.';
+                        fail('hls.js fatal error', { type: data.type, details: data.details, status: data.response?.code });
                     }
                 });
-                hls.loadSource(url);
-                hls.attachMedia(player);
-                window.addEventListener('pagehide', event => {
-                    if (!event.persisted) hls.destroy();
-                }, { once: true });
+                instance.loadSource(url);
+                if (active && hls === instance) instance.attachMedia(player);
+            } else if (player.canPlayType('application/vnd.apple.mpegurl')) {
+                mode = 'native';
+                player.src = url;
+                player.load();
             } else {
-                status.textContent = 'HLS playback is unavailable.';
+                fail('HLS unsupported');
             }
         } catch {
-            if (hls) hls.destroy();
-            status.textContent = 'Video unavailable.';
+            fail('HLS initialization failed', mode);
         }
-    }, { once: true });
+    });
+    window.addEventListener('pagehide', event => {
+        if (!event.persisted && active) {
+            active = false;
+            mode = '';
+            resetPlayer();
+        }
+    });
     return box;
 }
 function renderPost(post, index) {
@@ -461,7 +539,7 @@ The optional media arrays illustrate the intermediate object format, not a claim
 
 ### 8.2 Videos
 
-HLS playlists must use an allowed HTTPS video host. `renderVideo()` provides a Load video button; it makes no playlist request until the visitor clicks it. Native HLS support is preferred. Otherwise, the viewer uses a locally provisioned hls.js library if supported. Missing video support does not prevent text and image rendering. HLS playlists may reference additional resources, so deployment CSP must restrict subsequent requests as described in Section 13.
+HLS playlists must use an allowed HTTPS video host. `renderVideo()` provides a Load video button; it makes no playlist request until the visitor clicks it. The viewer first loads the pinned, locally provisioned hls.js library on demand and prefers it when `Hls.isSupported()` returns true. A native `canPlayType()` result of `maybe` does not guarantee playback. Native HLS is a fallback when the library cannot be loaded or is unsupported, not after a fatal hls.js playback error. The player switches from `preload = 'none'` to `auto` only on user interaction; native fallback explicitly calls `load()`. A failed load or playback resets the player and enables retry. Fatal errors are logged using bounded diagnostic fields, without logging full media URLs or API responses. Missing video support does not prevent text and image rendering. HLS playlists may reference additional resources, so deployment CSP must restrict subsequent requests as described in Section 13.
 
 ### 8.3 External links
 
@@ -491,7 +569,8 @@ The first included post supplies a shortened page title. The header links to the
 | `extractThreadContent()` | Filter posts and traverse replies within defined bounds. |
 | `fetchBlueskyThread()` | Request and decode the public API response. |
 | `element()`, `link()` | Build text nodes and validated external links. |
-| `renderImage()`, `renderVideo()` | Display remote media; defer video loading until requested. |
+| `renderImage()`, `renderVideo()` | Display remote media; defer video loading until requested and allow retry on failure. |
+| `loadHls()` | Load and verify the pinned local hls.js library on demand. |
 | `renderPost()`, `renderPosts()` | Render posts and summary. |
 | `main()` | Coordinate retrieval, metadata, navigation and errors. |
 
@@ -524,8 +603,7 @@ Save as `bsky-to-web.html`. The four element IDs are required. The optional vend
     <meta name="referrer" content="no-referrer">
     <title>Bluesky Thread Viewer</title>
     <link rel="stylesheet" href="./css/bsky-to-web.css">
-    <!-- Optional: provision a reviewed, pinned local hls.js build first. -->
-    <!-- <script src="./js/vendor/hls.min.js" defer></script> -->
+    <!-- Optional: provision the reviewed local hls.js 1.7.4 build; the viewer loads it on demand. -->
     <script src="./js/bsky-to-web.js" defer></script>
 </head>
 <body>
@@ -558,7 +636,7 @@ Serve over HTTPS, configure the handle and navigation, apply the policy in Secti
 
 ## 12. Error Handling and Logging
 
-Invalid input, HTTP failures, aborted requests, malformed JSON and empty extraction produce a generic page error. The viewer does not log raw API bodies or credentials, does not persist logs, and does not automatically retry. Video initialization failure or unsupported HLS displays a local video error without blocking the thread. The browser or optional media library may still emit its own diagnostics. Check network status and CSP violations during development without exposing sensitive data.
+Invalid input, HTTP failures, aborted requests, malformed JSON and empty extraction produce a generic page error. The viewer does not log raw API bodies or credentials, does not persist logs, and does not automatically retry. Video initialization failure, unsupported HLS or fatal playback errors display a local video error and allow retry without blocking the thread. Diagnostic messages are written to the browser console. The browser or optional media library may still emit its own diagnostics. Check network status and CSP violations during development without exposing sensitive data.
 
 ## 13. Security and Operational Considerations
 
@@ -575,7 +653,7 @@ X-Content-Type-Options: nosniff
 ```
 
 
-The example disables hls.js workers; `blob:` is permitted for media source playback only. HLS manifests can reference other origins or redirects, so CSP complements initial playlist validation; native media playback and each supported browser must be tested. If an unexpected media host is blocked, verify it independently before expanding the allowlist. Apply a separate policy if the host page requires additional trusted assets. Avoid broad wildcards and unsafe inline scripts.
+The example disables hls.js workers and validates each hls.js XHR request URL against the video host allowlist; `blob:` is permitted for media source playback only. Native playback cannot use the XHR validation callback, so the deployment CSP remains important. HLS manifests can reference other origins or redirects, so CSP complements initial playlist validation; native media playback and each supported browser must be tested. If an unexpected media host is blocked, verify it independently before expanding the allowlist. Apply a separate policy if the host page requires additional trusted assets. Avoid broad wildcards and unsafe inline scripts.
 
 - Request timeouts and traversal limits reduce resource consumption but do not cap the decoded API response size or guarantee protection against resource exhaustion. Review additional limits for larger deployments.
 - Direct API and media requests disclose ordinary network metadata to external services. Images load remotely; video requests require an explicit visitor action. Respect moderation, labels, deletions, attribution, privacy and applicable rights; this viewer does not reproduce the full Bluesky moderation interface.
@@ -618,7 +696,7 @@ The two implementations serve different purposes. The Python version is appropri
 | Missing earlier posts | Use the root post record key; ancestors are not traversed. |
 | Missing replies | Check `all=true`, availability, moderation, empty text, and traversal limits. |
 | Image missing | Check the media host allowlist, CSP, and image availability. |
-| Video unavailable | Click Load video; check native HLS or the reviewed local library, media host, CORS, and CSP. |
+| Video unavailable | Click Load video; check the pinned library version, hls.js support, native fallback, console diagnostics, media host, CORS, and CSP. Retry after a failure. |
 | Unexpected timestamps | Check creation timestamps and the browser time zone. |
 
 ## 17. Dependencies and References
