@@ -8,7 +8,7 @@
 
 農業経営の安全性を評価するには、平常年の利益や自己資本比率に加え、不作や価格下落が生じたときの収益の変動、支払いに必要な資金、金融資産の値下がりも考慮する必要があります。
 
-本稿では[「農業経営を守るための資金設計 ― 本業・保険・自己資金の3つの備え ―」](./farm_financial_resilience.md)で提案した3つの経営指標を解説します。これらは保険数理や金融リスク管理の考え方を農業経営に応用した、本モデル独自の指標です。
+本稿では[「農業経営を守るための資金設計 ― 本業・保険・自己資金の3つの備え ―」](https://www.cultivationdata.net/md-to-web.html?md=AgriculturalManagement/management/farm_financial_resilience.md&bc=agricultural-management)で提案した3つの経営指標を解説します。これらは保険数理や金融リスク管理の考え方を農業経営に応用した、本モデル独自の指標です。
 
 | 指標 | 名称 | 評価対象 | 確かめたいこと |
 |---|---|---|---|
@@ -285,7 +285,7 @@ CCSがプラス、ゼロ、マイナスのいずれであっても、すべて�
 
 ## 5. 実際のシミュレーション結果との対応
 
-[「農業経営を守るための資金設計モデルの数理的定式化とシミュレーション」](./farm_financial_resilience_simulation.md)のPythonモデルでは、架空の農園について5年間・1万通りの試算を行っています。
+[「農業経営を守るための資金設計モデルの数理的定式化とシミュレーション」](https://www.cultivationdata.net/md-to-web.html?md=AgriculturalManagement/management/farm_financial_resilience_simulation.md&bc=agricultural-management)のPythonモデルでは、架空の農園について5年間・1万通りの試算を行っています。
 
 主な基準条件は以下のとおりです。
 
