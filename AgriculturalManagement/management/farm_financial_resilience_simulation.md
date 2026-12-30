@@ -8,7 +8,7 @@
 
 例えば、資材の購入が3〜4月に集中し、最初の売上代金が入るのが6月なら、問題になるのは5月末までの支払いです。年末に利益が残っても、春の支払日に使える現金が十分にあるとは限りません。
 
-本稿では[「農業経営を守るための資金設計 ― 本業・保険・自己資金の3つの備え ―」](https://www.cultivationdata.net/md-to-web.html?md=AgriculturalManagement/management/farm_financial_resilience.md&bc=agricultural-management)の考え方を、Pythonで試せる月次モデルにまとめます。架空の農園の5年間を1万通り試算し、次の3点を調べます。
+本稿では「[農業経営を守るための資金設計 ― 本業・保険・自己資金の3つの備え ―](https://www.cultivationdata.net/md-to-web.html?md=AgriculturalManagement/management/farm_financial_resilience.md&bc=agricultural-management)」の考え方を、Pythonで試せる月次モデルにまとめます。架空の農園の5年間を1万通り試算し、次の3点を調べます。
 
 1. **本業の採算**　収量や単価が下がったとき、平常年の利益でどこまで損失を吸収できるか。
 2. **保険の効果**　減収の一部が補てんされても、入金までの支払いを賄えるか。
